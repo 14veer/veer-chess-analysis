@@ -77,6 +77,13 @@ footer{max-width:980px;margin:36px auto 0;padding:18px 16px 40px;border-top:1px 
 @media(prefers-reduced-motion:reduce){.slide{animation:none}#eb i{transition:none}}
 #pv{margin-top:4px}#pv div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:22px}
 #dp{white-space:nowrap}
+.dot{position:absolute;inset:35%;border-radius:50%;background:#1f4d3a99;pointer-events:none}
+.dot.ring{inset:4%;background:none;border:4px solid #1f4d3a99}
+.badge{position:absolute;top:0;right:0;z-index:3;background:#fff;border:1px solid currentColor;border-radius:50%;min-width:42%;height:42%;display:grid;place-items:center;font-size:clamp(10px,3vw,15px);pointer-events:none}
+#pv [data-u]{cursor:pointer}#keys button{margin-bottom:6px}
+.sq.grab{touch-action:none;cursor:grab}
+#board{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.ghost{position:fixed;z-index:20;pointer-events:none}
 </style>
 </head>
 <body>
@@ -2076,9 +2083,12 @@ const calendar=()=>{
   return left.length?`<h2>Major events ahead</h2><div class="grid">${left.map(c=>`<a class="card" href="${c[3]}" target="_blank" rel="noopener"><div class="meta">${c[0]}</div><h3>${esc(c[1])}</h3><div class="meta">${esc(c[2])}</div></a>`).join('')}</div>`:'';
 };
 
+const lastGame=()=>{let l=null;try{l=JSON.parse(localStorage.getItem('veer-last'))}catch(e){}
+  return l?`<p><button onclick="resume()">Continue: ${esc(l.name)}</button></p>`:''};
+function resume(){const l=store.get('veer-last'),x=l&&load(l.pgn);if(x){G=x;location.hash='analyse'}}
 async function home(id){
   app.innerHTML=`<div class="lead"><h1>Chess tournaments and games</h1><p>Top events, grandmaster games and free Stockfish analysis.</p></div>
-  <h2>Current events</h2><div id="feed" class="grid">Loading tournaments…</div>${calendar()}`;
+  ${lastGame()}<h2>Current events</h2><div id="feed" class="grid">Loading tournaments…</div>${calendar()}`;
   const el=document.getElementById('feed');
   try{const j=await get(API+'/top');if(id!==route)return;
     const list=j.active.length?j.active:j.past.currentPageResults;
@@ -2143,7 +2153,7 @@ async function tour(id,tid){
     const load=async()=>{const rid=sel.value;el.textContent='Loading games…';
       try{const txt=await get(`${API}/round/${encodeURIComponent(rid)}.pgn`,true);if(id!==route||rid!==sel.value)return;games=parsePGN(txt);show()}catch(e){fail(el,e)}};
     sel.onchange=load;f.oninput=show;load();
-    every(id,30000,async()=>{const rid=sel.value,r=j.rounds.find(r=>r.id===rid);if(!r||r.finished)return;
+    every(id,30000,async()=>{const rid=sel.value,r=j.rounds.find(r=>r.id===rid);if(!r||r.finished||r.finishedAt)return;
       try{const txt=await get(`${API}/round/${encodeURIComponent(rid)}.pgn`,true,0);if(id===route&&rid===sel.value){games=parsePGN(txt);show()}}catch(e){}});
     const stb=document.getElementById('stb'),stand=document.getElementById('stand');
     stb.onclick=async()=>{stb.disabled=true;stand.textContent='Adding up results…';
@@ -2310,6 +2320,8 @@ function grade(game,i){
 
 /* ---------- analysis board ---------- */
 const analysed=new Map();
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const sig=g=>g.fens[0]+'|'+g.moves.map(m=>m.from+m.to+(m.promotion||'')).join('');
 let G=null;
 const START=new Chess().fen();
 function load(pgn){
@@ -2318,7 +2330,7 @@ function load(pgn){
   const h=parsePGN(pgn)[0]?.h||c.header();
   const moves=c.history({verbose:true}),r=new Chess(h.FEN||START),fens=[r.fen()];
   for(const m of moves){r.move(m);fens.push(r.fen())}
-  return{h,moves,fens,i:0,flip:false,evals:[],tags:[]};
+  return{h,pgn,moves,fens,i:0,flip:false,evals:[],tags:[]};
 }
 const gameRef=h=>{const p=(h.GameURL||h.Site||'').match(/lichess\.org\/broadcast\/[^/]+\/[^/]+\/(\w{8})\/(\w{8})/);return p?p[1]+'/'+p[2]:null};
 async function shared(id,ref){
@@ -2343,27 +2355,32 @@ function san(fen,pv){const c=new Chess(fen),o=[];for(const u of pv.slice(0,8)){c
 
 function analyse(id){
   if(!G)G={h:{},moves:[],fens:[START],i:0,flip:false,evals:[],tags:[]};
-  app.innerHTML=`<div class="an"><div><div class="pl" id="top"></div><div class="boardrow"><div id="eb"><i></i></div><div id="board"></div></div><div class="pl" id="bot"></div>
+  const info=[G.h.BroadcastName||G.h.Event,G.h.Round&&'Round '+G.h.Round,G.h.Opening,G.h.Date&&!G.h.Date.includes('?')&&G.h.Date.replace(/\./g,'-')].filter(x=>x&&x!=='?');
+  if(G.moves.length&&G.pgn)store.set('veer-last',{pgn:G.pgn,name:(G.h.White||'White')+' – '+(G.h.Black||'Black')});
+  app.innerHTML=`${info.length?`<p class="meta">${esc(info.join(' · '))}</p>`:''}<div class="an"><div><div class="pl" id="top"></div><div class="boardrow"><div id="eb"><i></i></div><div id="board"></div></div><div class="pl" id="bot"></div>
   <div class="ctr"><button data-k="first" aria-label="First move">«</button><button data-k="prev" aria-label="Previous move">‹</button><button data-k="next" aria-label="Next move">›</button><button data-k="last" aria-label="Last move">»</button><button data-k="flip" aria-label="Flip board">Flip</button></div></div>
-  <div><div class="box"><b id="ev">…</b> <span class="meta" id="dp">Loading Stockfish…</span><div id="pv" class="meta"></div></div>
+  <div><div class="box"><b id="ev">…</b> <span class="meta" id="dp">Loading Stockfish…</span><div id="pv" class="meta" title="Tap a line to play its first move"></div></div>
   <div id="mv"><div class="box" id="coach" aria-live="polite"></div></div>
   <div class="box" id="quiz" hidden><div id="qt" role="status"></div><p><button id="qh">Hint</button> <button id="qs">Show answer</button> <button class="go" id="qn">Next</button> <button id="qx">Stop</button></p></div>
   <p><button id="play">Play game</button> <button id="voice"></button> <button id="snd"></button> <button id="share">Share</button></p>
   <div class="box" id="moves"></div>
-  <div class="box"><p><label>Review strength<select id="depth"><option value="350">Quick</option><option value="1200">Deep (slower, more reliable)</option></select></label></p><button class="go" id="rv">Review whole game</button> <button id="rt" hidden>Retry mistakes</button> <span id="rs" class="meta" role="status"></span><div id="sum"></div></div>
+  <div class="box"><p><label>Review strength<select id="depth"><option value="350">Quick</option><option value="1200">Deep (slower, more reliable)</option></select></label></p><button class="go" id="rv">Review whole game</button> <button id="rt" hidden>Retry mistakes</button> <span id="rs" class="meta" role="status"></span><div id="sum"></div><div id="keys"></div></div>
   <details class="box"><summary>Paste your own game (PGN)</summary><textarea id="pg" rows="6" placeholder="1. e4 e5 2. Nf3 Nc6"></textarea><p><button id="lp">Load game</button> <span id="le" class="meta"></span></p></details>
-  <p class="meta">Tap two squares to try your own move.</p></div></div>`;
-  let curFen=null,curTok=-1,sel=null,tok=0,reviewing=false,side=null,quiz=null,anim=null,timer=null;
+  <p class="meta">Drag a piece, or tap two squares, to try your own move.</p></div></div>`;
+  let dropped=false,noClick=0,curFen=null,curTok=-1,sel=null,tok=0,reviewing=false,side=null,quiz=null,anim=null,timer=null;
   const $=s=>document.getElementById(s);
   const fen=()=>quiz?quiz.c.fen():side?side.fen():G.fens[G.i];
   const stopPlay=()=>{clearInterval(timer);timer=null;if($('play'))$('play').textContent='Play game'};
   function draw(){
     const c=new Chess(fen()),last=quiz?quiz.last:side?side.history({verbose:true}).pop():G.moves[G.i-1];
     let h='';
+    const dots=sel?c.moves({square:sel,verbose:true}).map(m=>m.to):[];
+    const badge=!side&&!quiz&&G.i&&G.tags[G.i-1];
+    const turn=c.turn();
     for(let n=0;n<64;n++){
       const k=G.flip?63-n:n,f=k%8,r=8-Math.floor(k/8),s='abcdefgh'[f]+r,p=c.get(s);
       const on=last&&(last.from===s||last.to===s)||sel===s;
-      h+=`<div class="sq ${(f+r)%2?'d':''} ${on?'last':''}" data-s="${s}" role="button" aria-label="${s}${p?' '+p.color+p.type:''}">${p?`<svg ${anim&&anim.to===s?`class="slide" style="${slide(anim)}"`:''} viewBox="0 0 40 40"><use href="#${p.color}${p.type}"/></svg>`:''}</div>`;
+      h+=`<div class="sq ${p&&p.color===turn?'grab':''} ${(f+r)%2?'d':''} ${on?'last':''}" data-s="${s}" role="button" aria-label="${s}${p?' '+p.color+p.type:''}">${p?`<svg ${anim&&!dropped&&anim.to===s?`class="slide" style="${slide(anim)}"`:''} viewBox="0 0 40 40"><use href="#${p.color}${p.type}"/></svg>`:''}${dots.includes(s)?`<i class="dot${p?' ring':''}"></i>`:''}${badge&&last&&last.to===s?`<b class="badge ${badge==='??'?'q-b':badge==='?!'?'q-i':'q-m'}">${badge}</b>`:''}</div>`;
     }
     const keep=$('arrow');
     $('board').innerHTML=h;$('board').appendChild(keep||newArrow());
@@ -2403,11 +2420,16 @@ function analyse(id){
     quizShow();draw();
     $('ev').textContent='?';$('dp').textContent='Hidden while you think';$('pv').textContent='';
   }
+  function promo(c,from,to){
+    if(!c.moves({square:from,verbose:true}).some(m=>m.to===to&&m.promotion))return'q';
+    const a=(prompt('Promote to: Q, R, B or N','Q')||'Q').trim().toLowerCase()[0];
+    return'qrbn'.includes(a)?a:'q';
+  }
   function quizTap(s){
     if(quiz.done)return;
     const c=quiz.c,p=c.get(s);
     if(sel){
-      const m=c.move({from:sel,to:s,promotion:'q'});
+      const m=c.move({from:sel,to:s,promotion:promo(c,sel,s)});
       if(m){
         const best=G.evals[quiz.list[quiz.n]].pv[0];sel=null;
         if(best.startsWith(m.from+m.to)||c.in_checkmate()){quiz.done=true;quiz.last=m;anim=m;sound(m);quizShow(`✓ ${m.san} is the move. Press Next.`)}
@@ -2420,7 +2442,7 @@ function analyse(id){
   function show(e,f,lines){
     $('ev').textContent=fmt(e);
     $('dp').textContent=`Stockfish 19 Lite · depth ${e.depth}`;
-    $('pv').innerHTML=[0,1,2].map(n=>{const l=lines[n];return`<div>${l?`<b>${fmt(l)}</b> ${esc(san(f,l.pv))}`:'&nbsp;'}</div>`}).join('');
+    $('pv').innerHTML=[0,1,2].map(n=>{const l=lines[n];return`<div data-u="${l?l.pv[0]:''}">${l?`<b>${fmt(l)}</b> ${esc(san(f,l.pv))}`:'&nbsp;'}</div>`}).join('');
     $('eb').firstChild.style.height=win(e.cp)+'%';
     $('eb').style.transform=G.flip?'scaleY(-1)':'';
     setArrow(f,e.pv[0]);
@@ -2478,16 +2500,21 @@ function analyse(id){
     if(k==='first')go(0);if(k==='prev'){if(side){side.undo();if(!side.history().length)side=null;draw()}else go(G.i-1)}
     if(k==='next')go(G.i+1);if(k==='last')go(G.moves.length);
     if(k==='flip'){G.flip=!G.flip;draw()}
-    if(m){stopPlay();go(+m.dataset.m)}
-    if(s&&quiz){quizTap(s)}
-    else if(s){stopPlay();
+    if(m){stopPlay();go(+m.dataset.m);if(e.target.closest('#keys'))$('board').scrollIntoView({block:'center'})}
+    const u=e.target.closest('[data-u]')?.dataset.u;
+    if(u&&!quiz){stopPlay();const c=side||new Chess(G.fens[G.i]),mv=uci(c,u);if(mv){side=c;sel=null;anim=mv;sound(mv);draw()}}
+    if(s&&Date.now()>noClick)tap(s);
+  };
+  function tap(s){
+    if(quiz){quizTap(s)}
+    else{stopPlay();
       const c=side||new Chess(G.fens[G.i]);
-      const mv=sel&&c.move({from:sel,to:s,promotion:'q'});
+      const mv=sel&&c.move({from:sel,to:s,promotion:promo(c,sel,s)});
       if(mv){side=c;sel=null;anim=mv;sound(mv)}
       else{const p=c.get(s);sel=p&&p.color===c.turn()?s:null}
       draw();
     }
-  };
+  }
   const labels=()=>{$('voice').textContent=G.speak?'Coach voice: on':'Coach voice: off';$('snd').textContent=prefs.sound?'Sounds: on':'Sounds: off'};
   G.speak=prefs.voice;labels();
   $('voice').onclick=()=>{G.speak=prefs.voice=!G.speak;savePrefs();labels();if(G.speak)say($('coach').textContent);else speechSynthesis?.cancel()};
@@ -2508,6 +2535,38 @@ function analyse(id){
   $('qx').onclick=()=>go(G.i);
   $('qh').onclick=()=>{const b=G.evals[quiz.list[quiz.n]].pv[0];if(!quiz.done){sel=b.slice(0,2);draw();quizShow('Hint: move the highlighted piece.')}};
   $('qs').onclick=()=>{if(quiz.done)return;const b=G.evals[quiz.list[quiz.n]].pv[0],m=quiz.c.move({from:b.slice(0,2),to:b.slice(2,4),promotion:b[4]||'q'});if(m){quiz.done=true;quiz.last=m;anim=m;sel=null;sound(m);quizShow(`The best move was ${m.san}. Press Next.`);draw()}};
+  /* drag and drop (tapping two squares still works) */
+  $('board').onpointerdown=e=>{
+    const from=e.target.closest('.sq.grab');if(!from||!e.isPrimary||e.button>0||(quiz&&quiz.done))return;
+    const svg=from.querySelector('svg');if(!svg)return;
+    const x0=e.clientX,y0=e.clientY,s=from.dataset.s,size=from.getBoundingClientRect().width;
+    let ghost=null;
+    const move=ev=>{
+      if(ev.pointerId!==e.pointerId)return;
+      if(!ghost){
+        if(Math.hypot(ev.clientX-x0,ev.clientY-y0)<6)return;
+        stopPlay();
+        $('board').querySelectorAll('.dot').forEach(d=>d.remove());
+        for(const m of new Chess(fen()).moves({square:s,verbose:true}))
+          $('board').querySelector(`[data-s=${m.to}]`).insertAdjacentHTML('beforeend',`<i class="dot${m.captured?' ring':''}"></i>`);
+        ghost=svg.cloneNode(true);ghost.setAttribute('class','ghost');
+        ghost.style.width=ghost.style.height=size*1.25+'px';
+        document.body.appendChild(ghost);svg.style.opacity=.3;
+      }
+      ghost.style.left=ev.clientX-size*.625+'px';ghost.style.top=ev.clientY-size*.625+'px';
+    };
+    const end=ev=>{
+      if(ev.pointerId!==e.pointerId)return;
+      removeEventListener('pointermove',move);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);
+      if(!ghost)return; /* a simple tap: the click handler deals with it */
+      ghost.remove();noClick=Date.now()+300;
+      const to=ev.type==='pointerup'&&document.elementFromPoint(ev.clientX,ev.clientY)?.closest('#board [data-s]')?.dataset.s;
+      if(id!==route)return;
+      if(to&&to!==s&&new Chess(fen()).moves({square:s,verbose:true}).some(m=>m.to===to)){sel=s;dropped=true;tap(to);dropped=false}
+      else{sel=null;draw()}
+    };
+    addEventListener('pointermove',move);addEventListener('pointerup',end);addEventListener('pointercancel',end);
+  };
   $('lp').onclick=()=>{const x=load($('pg').value.trim());if(x&&x.moves.length){G=x;route++;analyse(route)}else $('le').textContent='That PGN could not be read.'};
 
   function summary(){
@@ -2526,6 +2585,8 @@ function analyse(id){
     $('sum').innerHTML=`<svg id="graph" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"><polygon points="0,100 ${pts} 100,100" fill="#fff"/><line x1="0" y1="50" x2="100" y2="50" stroke="#1f4d3a" vector-effect="non-scaling-stroke"/></svg>
     <table><tr><th></th><th>White</th><th>Black</th></tr><tr><td>Accuracy (estimate)</td><td>${av(acc.w)}</td><td>${av(acc.b)}</td></tr>
     ${['Best','Good','Inaccuracy','Mistake','Miss','Blunder'].map(l=>`<tr><td>${l}</td><td>${cnt.w[l]||0}</td><td>${cnt.b[l]||0}</td></tr>`).join('')}</table>`;
+    const keys=G.tags.map((t,i)=>t?i:-1).filter(i=>i>=0);
+    $('keys').innerHTML=keys.length?`<p><b>Key moments</b></p>${keys.map(i=>`<button data-m="${i+1}">${+G.fens[i].split(' ')[5]}${G.moves[i].color==='w'?'.':'…'} ${esc(G.moves[i].san)}${G.tags[i]}</button>`).join(' ')}`:'';
     $('graph').onclick=e=>{const r=$('graph').getBoundingClientRect();go(Math.round((e.clientX-r.left)/r.width*n))};
   }
   $('rv').onclick=async()=>{
@@ -2542,9 +2603,13 @@ function analyse(id){
         out.push(e);
       }
       game.evals=out;$('rs').textContent='Review done.';summary();
+      const saved=(store.get('veer-reviews')||[]).filter(r=>r.k!==sig(game));
+      saved.unshift({k:sig(game),e:out.map(e=>({cp:e.cp,mate:e.mate,pv:e.pv.slice(0,8),depth:e.depth}))});
+      store.set('veer-reviews',saved.slice(0,15));
     }catch(e){$('rs').textContent='Engine could not load.'}
     reviewing=false;$('rv').disabled=false;draw();
   };
+  if(G.moves.length&&!G.evals.length){const r=(store.get('veer-reviews')||[]).find(r=>r.k===sig(G));if(r){G.evals=r.e;$('rs').textContent='Saved review.'}}
   summary();draw();
   /* a game still being played: fetch new moves */
   const ref=gameRef(G.h);
@@ -2556,7 +2621,7 @@ function analyse(id){
       if(x.moves.length===G.moves.length){G.h=x.h;return}
       const follow=G.i===G.moves.length;
       Object.assign(G,{h:x.h,moves:x.moves,fens:x.fens,evals:[],tags:[],notes:[],i:follow?x.moves.length:G.i});
-      $('sum').innerHTML='';$('rt').hidden=true;
+      $('sum').innerHTML='';$('keys').innerHTML='';$('rt').hidden=true;
       if(follow){anim=G.moves[G.i-1];sound(anim)}
       draw();
     }catch(e){}
