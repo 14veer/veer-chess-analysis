@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://14veer.github.io/veer-chess-analysis/sitemap.xml
