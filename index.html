@@ -75,7 +75,7 @@ details summary{cursor:pointer;font-weight:600}
 footer{max-width:980px;margin:36px auto 0;padding:18px 16px 40px;border-top:1px solid var(--rule);color:var(--dim);font-size:13px}
 .slide{animation:sl .18s ease-out;z-index:2}@keyframes sl{from{transform:translate(var(--dx),var(--dy))}}
 @media(prefers-reduced-motion:reduce){.slide{animation:none}#eb i{transition:none}}
-#pv{margin-top:4px}#pv div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:22px}#pv.old{opacity:.45}
+#pv{margin-top:4px}#pv div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:22px}
 #dp{white-space:nowrap}
 </style>
 </head>
@@ -2365,7 +2365,9 @@ function analyse(id){
       const on=last&&(last.from===s||last.to===s)||sel===s;
       h+=`<div class="sq ${(f+r)%2?'d':''} ${on?'last':''}" data-s="${s}" role="button" aria-label="${s}${p?' '+p.color+p.type:''}">${p?`<svg ${anim&&anim.to===s?`class="slide" style="${slide(anim)}"`:''} viewBox="0 0 40 40"><use href="#${p.color}${p.type}"/></svg>`:''}</div>`;
     }
-    $('board').innerHTML=h+'<svg id="arrow" viewBox="0 0 8 8"></svg>';anim=null;
+    const keep=$('arrow');
+    $('board').innerHTML=h;$('board').appendChild(keep||newArrow());
+    if(quiz||c.game_over())hideArrow();anim=null;
     coach();
     const who=col=>`<span>${esc(nm(G.h,col))} ${esc(G.h[col+'Elo']||'')}</span><span>${esc(G.h.Result||'')}</span>`;
     $('top').innerHTML=who(G.flip?'White':'Black');$('bot').innerHTML=who(G.flip?'Black':'White');
@@ -2416,16 +2418,29 @@ function analyse(id){
     sel=p&&p.color===c.turn()?s:null;draw();
   }
   function show(e,f,lines){
-    $('pv').classList.remove('old');
     $('ev').textContent=fmt(e);
     $('dp').textContent=`Stockfish 19 Lite · depth ${e.depth}`;
     $('pv').innerHTML=[0,1,2].map(n=>{const l=lines[n];return`<div>${l?`<b>${fmt(l)}</b> ${esc(san(f,l.pv))}`:'&nbsp;'}</div>`}).join('');
     $('eb').firstChild.style.height=win(e.cp)+'%';
     $('eb').style.transform=G.flip?'scaleY(-1)':'';
-    const u=e.pv[0],ar=$('arrow');if(!u||!ar)return;
+    setArrow(f,e.pv[0]);
+  }
+  function newArrow(){
+    const t=document.createElement('template');
+    t.innerHTML=`<svg id="arrow" viewBox="0 0 8 8" visibility="hidden"><defs><marker id="ah" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0 0L10 5L0 10z" fill="#15781b"/></marker></defs><line stroke="#15781b" stroke-width=".18" opacity=".75" marker-end="url(#ah)"/></svg>`;
+    return t.content.firstChild;
+  }
+  function hideArrow(){const ar=$('arrow');if(ar){ar.setAttribute('visibility','hidden');ar.dataset.fen=ar.dataset.key=''}}
+  /* moves the arrow only when the best move really changes */
+  function setArrow(f,u){
+    const ar=$('arrow');if(!u||!ar)return;
+    const key=u+G.flip;if(ar.dataset.key===key){ar.dataset.fen=f;ar.dataset.next='';return}
+    /* same position: wait until the new choice shows up twice */
+    if(ar.dataset.fen===f&&ar.dataset.flip===String(G.flip)&&ar.dataset.next!==u){ar.dataset.next=u;return}
     const xy=s=>{let x='abcdefgh'.indexOf(s[0])+.5,y=8-s[1]+.5;return G.flip?[8-x,8-y]:[x,y]};
-    const [x1,y1]=xy(u.slice(0,2)),[x2,y2]=xy(u.slice(2,4));
-    ar.innerHTML=`<defs><marker id="ah" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0 0L10 5L0 10z" fill="#15781b"/></marker></defs><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#15781b" stroke-width=".18" opacity=".75" marker-end="url(#ah)"/>`;
+    const [x1,y1]=xy(u.slice(0,2)),[x2,y2]=xy(u.slice(2,4)),l=ar.querySelector('line');
+    l.setAttribute('x1',x1);l.setAttribute('y1',y1);l.setAttribute('x2',x2);l.setAttribute('y2',y2);
+    Object.assign(ar.dataset,{fen:f,key,flip:String(G.flip),next:''});ar.setAttribute('visibility','visible');
   }
   async function think(){
     if(reviewing||quiz)return;
@@ -2436,15 +2451,16 @@ function analyse(id){
     const t=++tok;curFen=f;curTok=t;
     if(c.game_over()){$('ev').textContent=c.in_checkmate()?'Checkmate':'Draw';$('dp').textContent='';$('pv').innerHTML='';if(c.in_checkmate())$('eb').firstChild.style.height=c.turn()==='w'?'0%':'100%';return}
     if(hit&&hit.done)return;
-    if(!hit)$('pv').classList.add('old');
-    const want=Math.min(3,c.moves().length);
+    const want=Math.min(3,c.moves().length);let painted=0,latest=null;
     try{
       const out=await Engine.search(f,4000,()=>t===tok&&id===route,(best,l)=>{
         const lines=l.slice(0,3);
-        if(lines.filter(Boolean).length<want||best.depth<8||(hit&&best.depth<hit.best.depth))return;
-        hit={best,lines,done:false};analysed.set(f,hit);show(best,f,lines);
+        if(lines.filter(Boolean).length<want||best.depth<10||(hit&&best.depth<hit.best.depth))return;
+        latest={best,lines:lines.slice(),done:false};
+        if(Date.now()-painted<400)return; /* repaint at most twice a second or so */
+        painted=Date.now();hit=latest;analysed.set(f,hit);show(best,f,hit.lines);
       },3);
-      if(out&&t===tok&&hit)hit.done=true;
+      if(out&&t===tok&&latest){hit=latest;hit.done=true;analysed.set(f,hit);show(hit.best,f,hit.lines)}
     }
     catch(e){$('dp').textContent='Engine could not load. Upload stockfish-19.js and stockfish-19.wasm next to index.html, and open the site from a web address.'}
   }
