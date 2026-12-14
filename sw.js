@@ -1,5 +1,5 @@
 /* network first, so updates show at once; cached copy is used offline */
-const C='veer-v4';
+const C='veer-v5';
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
 self.addEventListener('fetch',e=>{
